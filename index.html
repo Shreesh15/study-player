@@ -52,17 +52,24 @@ textarea{width:100%;height:110px;margin:8px 0}kbd{background:#2e3431;border-radi
 <p id="mix"></p>
 <small>Hold the video to speed up. Double-tap the left or right side to jump, the middle to pause. Tap once for the symbols and YouTube's own controls. White lines in the strip are bookmarks.<span id="keys"> Keys: <kbd>Space</kbd> pause or hold, <kbd>←</kbd> <kbd>→</kbd> jump, <kbd>A</kbd> auto speed, <kbd>B</kbd> bookmark, <kbd>F</kbd> full screen.</span></small>
 <details id="marksBox" open hidden><summary>My bookmarks</summary><div id="marks"></div></details>
+<details id="fastBox"><summary>Fast mode: smooth 3x, 4x or 5x</summary>
+<p>YouTube limits videos on other sites to 2x. Fast mode runs your speeds on youtube.com itself, with no skipping. Set it up once:</p>
+<ol><li>Tap <b>Copy fast mode</b>.</li><li>In Chrome, bookmark any page. Edit that bookmark: name it <b>fast</b>, delete its URL and paste.</li><li>Open the lecture on <b>m.youtube.com</b> in Chrome, not in the YouTube app, and start it.</li><li>Type <b>fast</b> in the address bar and tap the bookmark. Do this step each time you open a video.</li></ol>
+<p>Hold the video for your hold speed. Run it again to switch it off. If you change your speeds, copy it again.</p>
+<button id="copyFast">Copy fast mode</button> <span id="copied" role="status"></span>
+<textarea id="fastCode" aria-label="Fast mode code" readonly hidden></textarea></details>
 <details id="rulesBox"><summary>My speeds</summary>
 <div class="row">
  <label><input id="auto" type="checkbox" checked> Auto speed</label>
  <label>Target <input id="target" type="range" min="60" max="500" step="10" value="220"> <b id="tv"></b></label>
- <label>Hold speed <select id="boost"><option value="1.5">1.5x</option><option value="1.75">1.75x</option><option value="2" selected>2x</option><option value="3">3x (skips)</option><option value="4">4x (skips)</option><option value="6">6x (skips)</option><option value="8">8x (skips)</option></select></label>
+ <label>Hold speed <select id="boost"><option value="1.5">1.5x</option><option value="2">2x</option><option value="2.5">2.5x</option><option value="3" selected>3x</option><option value="4">4x</option><option value="5">5x</option></select></label>
  <label>Speed when auto is off <select id="manual"><option>0.5</option><option>0.75</option><option selected>1</option><option>1.25</option><option>1.5</option><option>1.75</option><option>2</option></select></label>
  <label>Double-tap jump <select id="step"><option value="5">5 s</option><option value="10" selected>10 s</option><option value="15">15 s</option><option value="30">30 s</option></select></label>
 </div>
 <p>Each kind of part has a slowest and a fastest speed. In between, slow talking plays faster. Set both the same for one fixed speed.</p>
 <div class="row"><button data-preset="careful">Careful</button><button data-preset="normal">Default</button><button data-preset="fast">Fast revision</button></div>
 <div id="rules"></div>
+<p>Speeds above 2x only work in fast mode, below. On this page they play at 2x.</p>
 <p><label>Count a line as English when at least <input id="cut" type="range" min="10" max="100" step="5" value="35"> <b id="cutv"></b></label></p>
 <small>The English cut-off works on prepared lessons only.</small></details>
 <div id="topics"></div>
@@ -76,7 +83,7 @@ const $ = id => document.getElementById(id);
 let level = [];                           // level[s] = 'hard', 'normal', 'easy' or 'timepass' (prepared lessons only)
 let english = [];                         // english[s] = % of English words (prepared lessons only)
 let lang = [];                            // lang[s] = 'h' Hindi, 'e' English, '' unknown
-let player, ready = false, videoId = '', wpm = [], holding = false, lastSwitch = 0, hopFrom = null, lastSave = 0;
+let player, ready = false, videoId = '', wpm = [], holding = false, lastSwitch = 0, lastSave = 0;
 
 const store = {
   get(k){ try { return localStorage.getItem(k) } catch { return null } },
@@ -144,18 +151,18 @@ const RULES = [
   ['hard-h', 'Hard, mostly Hindi', 1, 1.25], ['hard-e', 'Hard, English-heavy', 1, 1],
   ['normal-h', 'Normal, mostly Hindi', 1.5, 2], ['normal-e', 'Normal, English-heavy', 1, 1.25],
   ['easy-h', 'Easy, mostly Hindi', 1.75, 2], ['easy-e', 'Easy, English-heavy', 1.25, 1.5],
-  ['exam', 'Exam tips', 1, 1.25], ['timepass', 'Time-pass', 2, 2], ['silence', 'Silence', 2, 2]
+  ['exam', 'Exam tips', 1, 1.25], ['timepass', 'Time-pass', 4, 4], ['silence', 'Silence', 3, 3]
 ];
 const PRESETS = {
   careful: {'hard-h': [1, 1], 'hard-e': [.75, 1], 'normal-h': [1.25, 1.5], 'normal-e': [1, 1], 'easy-h': [1.5, 1.75], 'easy-e': [1, 1.25], exam: [1, 1], timepass: [2, 2], silence: [1.5, 1.5]},
   normal: Object.fromEntries(RULES.map(([k, , a, b]) => [k, [a, b]])),
-  fast: {'hard-h': [1.25, 1.5], 'hard-e': [1, 1.25], 'normal-h': [2, 2], 'normal-e': [1.5, 1.75], 'easy-h': [2, 2], 'easy-e': [1.75, 2], exam: [1.25, 1.5], timepass: ['skip', 'skip'], silence: [2, 2]}
+  fast: {'hard-h': [1.25, 1.5], 'hard-e': [1, 1.25], 'normal-h': [2, 2], 'normal-e': [1.5, 1.75], 'easy-h': [2, 2], 'easy-e': [1.75, 2], exam: [1.25, 1.5], timepass: [5, 5], silence: [4, 4]}
 };
 let rules = structuredClone(PRESETS.normal);
 try { Object.assign(rules, JSON.parse(store.get('rules') || '{}')) } catch {}
 
 function drawRules(){
-  const speeds = [.5, .75, 1, 1.25, 1.5, 1.75, 2];
+  const speeds = [.5, .75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5];
   $('rules').replaceChildren(...RULES.map(([key, name]) => {
     const row = document.createElement('div'), label = document.createElement('span');
     row.dataset.key = key; label.textContent = name; row.append(label);
@@ -213,14 +220,9 @@ function tick(){
   const t = clock(), boost = +$('boost').value, hasAuto = $('auto').checked && wpm.length;
   if (holding){
     setRate(Math.min(2, boost));
-    // The embed cannot go above 2x. For 3x/4x: play 4 s at 2x, then jump over 2 s/4 s.
-    if (boost > 2){
-      if (hopFrom === null || t < hopFrom) hopFrom = t;
-      if (t - hopFrom >= 4){ const to = t + 4 * (boost / 2 - 1); player.seekTo(to, true); hopFrom = to }
-    }
   } else if (hasAuto) skipTimepass();
   if (!holding) setRate(hasAuto ? autoRate(Date.now()) : +$('manual').value);
-  if (wpm.length) $('status').textContent = `Playing at ${holding ? boost : player.getPlaybackRate()}x. Speaker: ${Math.round(wpm[Math.floor(t)] || 0)} words/min${{h: ', Hindi', e: ', English'}[lang[Math.floor(t)]] || ''}${level[Math.floor(t)] ? ', ' + level[Math.floor(t)].replace('timepass', 'time-pass').replace('exam', 'exam tip') : ''}`;
+  if (wpm.length) $('status').textContent = `Playing at ${player.getPlaybackRate()}x. Speaker: ${Math.round(wpm[Math.floor(t)] || 0)} words/min${{h: ', Hindi', e: ', English'}[lang[Math.floor(t)]] || ''}${level[Math.floor(t)] ? ', ' + level[Math.floor(t)].replace('timepass', 'time-pass').replace('exam', 'exam tip') : ''}`;
   if (Date.now() - lastSave > 5000 && t > 5){ store.set('pos-' + videoId, t); lastSave = Date.now() }
   const key = wpm.length ? ruleKey(Math.floor(t)) : '';
   for (const row of $('rules').children) row.classList.toggle('now', row.dataset.key === key);
@@ -230,11 +232,72 @@ function tick(){
 }
 function hold(on){
   if (on === holding) return;
-  holding = on; hopFrom = null; lastSwitch = 0;
-  on ? toast($('boost').value + 'x', 0) : $('toast').classList.remove('on');
+  holding = on; lastSwitch = 0;
+  on ? toast(Math.min(2, $('boost').value) + 'x', 0) : $('toast').classList.remove('on');
   if (on && ready) player.playVideo();
   tick();
 }
+
+// ---- Fast mode ----
+// This function does not run here. It is copied, with your speeds, into a bookmark that runs
+// on youtube.com. plan = [second, speed, second, speed, ...] for the video called id.
+function fastMode(id, plan, holdSpeed, base){
+  if (window.studyFast){ window.studyFast(); return }          // second run switches it off
+  const label = document.createElement('div');
+  label.style.cssText = 'position:fixed;top:60px;left:50%;transform:translateX(-50%);z-index:2147483647;background:#000b;color:#fff;font:600 16px sans-serif;padding:6px 14px;border-radius:18px;pointer-events:none';
+  let held = false, timer, hide, last;
+  const video = () => document.querySelector('.html5-main-video') || document.querySelector('video');
+  const say = text => {
+    (document.fullscreenElement || document.body).append(label);
+    label.textContent = text; label.hidden = false;
+    clearTimeout(hide); hide = setTimeout(() => { label.hidden = true }, 1200);
+  };
+  const tick = () => {
+    const v = video();
+    if (!v || document.querySelector('.ad-showing')) return;    // leave advertisements alone
+    let speed = base;
+    if (location.href.includes(id)) for (let i = 0; i < plan.length && plan[i] <= v.currentTime; i += 2) speed = plan[i + 1];
+    if (held) speed = holdSpeed;
+    if (v.playbackRate !== speed) v.playbackRate = speed;
+    if (speed !== last){ last = speed; say(speed + 'x') }
+  };
+  const down = e => {
+    const v = video(); if (!v) return;
+    const p = e.touches ? e.touches[0] : e, b = v.getBoundingClientRect();
+    if (p.clientX < b.left || p.clientX > b.right || p.clientY < b.top || p.clientY > b.bottom) return;
+    clearTimeout(timer); timer = setTimeout(() => { held = true; tick() }, 350);
+  };
+  const up = () => { clearTimeout(timer); if (held){ held = false; tick() } };
+  const events = [['touchstart', down], ['touchend', up], ['touchcancel', up], ['mousedown', down], ['mouseup', up]];
+  events.forEach(([n, f]) => document.addEventListener(n, f, {capture: true, passive: true}));
+  const loop = setInterval(tick, 200);
+  window.studyFast = () => {
+    clearInterval(loop); up();
+    events.forEach(([n, f]) => document.removeEventListener(n, f, {capture: true}));
+    const v = video(); if (v) v.playbackRate = 1;
+    say('Fast mode off'); delete window.studyFast;
+  };
+  say('Fast mode on'); tick();
+}
+function speedPlan(){
+  const plan = [];
+  if (!$('auto').checked) return plan;
+  let now = 0, since = -9;
+  for (let s = 0; s < wpm.length; s++){
+    const key = ruleKey(s), [a, b] = rules[key] || [1, 2], low = a === 'skip' ? 5 : a, high = b === 'skip' ? 5 : b;
+    const want = Math.round(Math.min(high, Math.max(low, $('target').value / Math.max(wpm[s], 1))) * 4) / 4;
+    // Change at most every 4 s, except to slow down for a part whose fastest speed is lower.
+    if (want !== now && (s - since >= 4 || now > high)){ plan.push(s, want); now = want; since = s }
+  }
+  return plan;
+}
+$('copyFast').onclick = async () => {
+  const args = [videoId, speedPlan(), +$('boost').value, +$('manual').value].map(x => JSON.stringify(x)).join();
+  const code = 'javascript:' + encodeURIComponent(`(${fastMode})(${args})`);
+  $('fastCode').value = code;
+  try { await navigator.clipboard.writeText(code); $('copied').textContent = 'Copied. Now do step 2.' }
+  catch { $('fastCode').hidden = false; $('fastCode').select(); $('copied').textContent = 'Select all of this text and copy it.' }
+};
 
 // ---- Speech speed strip ----
 function drawMap(){
