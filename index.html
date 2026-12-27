@@ -1,0 +1,276 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="strict-origin-when-cross-origin"><title>Study player</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#101211;color:#eceeea;font:16px/1.5 system-ui,sans-serif}
+main{max-width:1180px;margin:auto;padding:14px 16px 32px}
+form,.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+input[type=text]{flex:1;min-width:200px}
+input[type=text],textarea,select,button{font:inherit;color:inherit;background:#222624;border:1px solid #3b413e;border-radius:8px;padding:9px 14px}
+button{cursor:pointer}button:hover{background:#2e3431}
+:focus-visible{outline:2px solid #ffd23f;outline-offset:2px}
+#stage{margin-top:12px;background:#101211}
+#video{aspect-ratio:16/9;background:#000}#video iframe{width:100%;height:100%;display:block;border:0}
+#stage:fullscreen{display:flex;flex-direction:column;padding:0 12px 10px}
+#stage:fullscreen #video{flex:1;min-height:0;aspect-ratio:auto}
+#map{width:100%;height:44px;display:block;margin:10px 0;cursor:pointer}
+#hold{flex:1;min-width:220px;min-height:52px;background:#ffd23f;color:#15130a;border:0;font-weight:700;touch-action:none;user-select:none;-webkit-user-select:none}
+#hold.on{background:#ff7a45}
+#rate{font-size:30px;font-weight:800;min-width:92px;font-variant-numeric:tabular-nums}
+.row{margin-top:10px}label{display:flex;gap:8px;align-items:center}
+#target{width:190px;accent-color:#ffd23f}
+small,#status,#mix{color:#a9b0ab}#mix{margin:10px 0}#status{margin:10px 0}
+#topics{display:grid;gap:6px;margin:14px 0}#topics button{text-align:left}#topics .hard{border-color:#ff7a45}#topics .timepass{opacity:.6}
+textarea{width:100%;height:110px;margin:8px 0}kbd{background:#2e3431;border-radius:4px;padding:1px 6px}
+@media(max-width:700px){main{padding:8px 10px 28px}#hold{order:-1;flex:1 0 100%;min-height:84px;font-size:20px}#rate{font-size:24px;min-width:66px}}
+@media(pointer:coarse){#keys{display:none}}
+@media(orientation:landscape) and (max-height:520px){
+ #stage:fullscreen{padding:0 6px 4px}#stage:fullscreen #map,#stage:fullscreen label,#stage:fullscreen #play{display:none}
+ #stage:fullscreen .row{margin-top:4px;flex-wrap:nowrap}#stage:fullscreen #hold{order:0;flex:1;min-height:48px;font-size:16px}#stage:fullscreen button{white-space:nowrap}}
+</style></head><body><main>
+<form id="form"><input id="url" type="text" aria-label="YouTube link" value="https://www.youtube.com/live/CM0FFzpAxao"><button>Load</button></form>
+<div id="stage">
+ <div id="video"><div id="player"></div></div>
+ <canvas id="map" aria-label="Speech speed across the video. Click to jump."></canvas>
+ <div class="row">
+  <span id="rate">1x</span>
+  <button id="play">Play / pause</button><button id="back">−10 s</button><button id="fwd">+10 s</button>
+  <button id="hold">Hold to speed up</button>
+  <label>at <select id="boost"><option value="2">2x</option><option value="3">3x (skips)</option><option value="4">4x (skips)</option></select></label>
+  <button id="full">Full screen</button>
+ </div>
+</div>
+<div class="row">
+ <label><input id="auto" type="checkbox" checked> Auto speed</label>
+ <label>Target <input id="target" type="range" min="100" max="350" step="10" value="220"> <b id="tv"></b></label>
+ <label>Hindi at least <select id="hmin"><option value="1">1x</option><option value="1.25">1.25x</option><option value="1.5" selected>1.5x</option><option value="1.75">1.75x</option><option value="2">2x</option></select></label>
+ <label>English at most <select id="emax"><option value="1">1x</option><option value="1.25" selected>1.25x</option><option value="1.5">1.5x</option><option value="1.75">1.75x</option><option value="2">2x</option></select></label>
+ <label>Hard parts at most <select id="hard"><option value="1">1x</option><option value="1.25" selected>1.25x</option><option value="1.5">1.5x</option><option value="1.75">1.75x</option><option value="2">2x</option></select></label>
+ <label>Speed when auto is off <select id="manual"><option>1</option><option>1.25</option><option>1.5</option><option>1.75</option><option>2</option></select></label>
+</div>
+<p id="status" role="status">Loading…</p>
+<p id="mix"></p>
+<small><span id="keys">Hold <kbd>Space</kbd> to speed up, tap it to play or pause. <kbd>←</kbd> <kbd>→</kbd> jump 10 s, <kbd>A</kbd> auto speed, <kbd>F</kbd> full screen.</span> In the strip, bar height is speech speed: low bars get played faster.</small>
+<div id="topics"></div>
+<details id="box"><summary>Paste a transcript</summary>
+<p>On YouTube, open the video description, choose “Show transcript”, copy everything with its timestamps and paste it here. It stays in this browser.</p>
+<textarea id="paste" aria-label="Transcript"></textarea><button id="use">Use this transcript</button></details>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let level = [];                           // level[s] = 'hard', 'normal', 'easy' or 'timepass' (prepared lessons only)
+let lang = [];                            // lang[s] = 'h' Hindi, 'e' English, '' unknown
+let player, ready = false, videoId = '', wpm = [], holding = false, lastSwitch = 0, hopFrom = null, lastSave = 0;
+
+const store = {
+  get(k){ try { return localStorage.getItem(k) } catch { return null } },
+  set(k, v){ try { localStorage.setItem(k, v) } catch {} }
+};
+const idFrom = s => (s.trim().match(/(?:v=|youtu\.be\/|\/(?:live|embed|shorts)\/)([\w-]{11})/) || s.trim().match(/^([\w-]{11})$/) || [])[1];
+const clock = () => ready ? player.getCurrentTime() || 0 : 0;
+
+// ---- Hindi or English? ----
+// Only grammar words count. "Halogen" or "reaction" also appear in Hindi sentences,
+// so they prove nothing. Hindi captions often spell English in Devanagari ("इज", "ऑफ").
+const clean = w => w.toLowerCase().normalize('NFD').replace(/[^\p{L}\p{M}\p{N}]|\u093c/gu, '');
+const wordSet = s => new Set(s.split(' ').map(clean));
+const HINDI = wordSet('है हैं हो था थे थी का की के को में से ने पर और तो भी ही ये यह वो वह इस उस इसका उसका इसके उसके क्या क्यों कैसे कौन कब जो जब तब अगर लेकिन मतलब नहीं कर करो करना करते करेंगे रहा रहे रही गया गई होता होती होते होगा होगी हुआ आप हम मैं मेरे मुझे तुम हमको आपको हमें अब यहां वहां कुछ बहुत अच्छा ठीक देखो चलो बेटा वाला वाले वाली एक दो सब फिर ' +
+  'hai hain ka ki ke ko mein se ne aur toh bhi hi ye yeh woh kya kyun kaise kaun agar lekin matlab nahi nahin kar karo karna karte raha rahe rahi gaya hota hoti hote hoga hua aap hum tum abhi yahan wahan kuch bahut accha achha theek thik dekho chalo beta wala wale wali phir');
+const ENGLISH = wordSet('the is are was were of and in it this that these those which when what with from by on for as an be been has have will would can we you they its not if then there called known where ' +
+  'द इज आर वाज वर ऑफ एंड इट दिस दैट दीज दोज व्हिच विच व्हेन वेन व्हाट विद फ्रॉम बाय ऑन फॉर एज बी बीन हैज हैव विल वुड कैन वी यू दे इट्स नॉट इफ देन देयर कॉल्ड नोन व्हेयर');
+
+// ---- Words per minute for every second of the video ----
+function computeWpm(lines){
+  const words = [], score = [];           // words[s] = words spoken in second s; score: + Hindi, - English
+  level = [];
+  lines.forEach(([start, dur, text, given], i) => {
+    const said = text.replace(/\[.*?\]/g, ' ').split(/[\s-]+/).map(clean).filter(Boolean), n = given ? given.words : said.length;
+    const sc = given ? {h: 4, e: -4}[given.lang] || 0 : said.reduce((sum, w) => sum + HINDI.has(w) - ENGLISH.has(w), 0);
+    // Captions overlap on screen, so a line's speech ends when the next line starts.
+    const next = lines[i + 1] ? lines[i + 1][0] : Infinity;
+    const end = Math.max(start + .3, Math.min(start + dur, next));
+    for (let s = Math.floor(start); s < end; s++){
+      const share = (Math.min(end, s + 1) - Math.max(start, s)) / (end - start);
+      words[s] = (words[s] || 0) + n * share;
+      score[s] = (score[s] || 0) + sc * share;
+      if (given) level[s] = given.level;
+    }
+  });
+  const total = [0];                      // running total makes each window one subtraction
+  for (let s = 0; s < words.length; s++) total.push(total[s] + (words[s] || 0));
+  wpm = words.length ? Array.from(words, (_, s) => {
+    const a = Math.max(0, s - 4), b = Math.min(words.length, s + 6);
+    return (total[b] - total[a]) * 60 / (b - a);
+  }) : [];
+  // Judge language over about 7 s. Too little evidence -> keep the previous language.
+  lang = [];
+  for (let s = 0; s < words.length; s++){
+    let sum = 0;
+    for (let i = s - 3; i <= s + 3; i++) sum += score[i] || 0;
+    lang[s] = sum >= 1 ? 'h' : sum <= -1 ? 'e' : lang[s - 1] || '';
+  }
+  const known = lang.filter(Boolean).length, hindi = lang.filter(l => l === 'h').length;
+  const pct = Math.round(100 * hindi / (known || 1));
+  $('mix').textContent = !known ? 'Could not tell the language from these captions.'
+    : `Captions look ${pct}% Hindi (yellow), ${100 - pct}% English (blue).`
+      + (pct < 5 || pct > 95 ? ' If that is wrong for this video, YouTube wrote its captions in one language only and the Hindi/English speeds cannot be trusted.' : '');
+  drawMap();
+}
+
+// ---- Choosing the speed ----
+function rates(){ return player.getAvailablePlaybackRates().filter(r => r >= 1) }
+function autoRate(now){
+  const spoken = wpm[Math.floor(clock())];
+  if (spoken === undefined) return +$('manual').value;   // beyond the captions: do not guess
+  // Hindi never slower than its minimum, English never faster than its maximum.
+  // Real silence (under 20 words/min) has no language and may go to 2x.
+  const l = spoken < 20 ? '' : lang[Math.floor(clock())];
+  const lv = level[Math.floor(clock())];
+  let low = l === 'h' ? +$('hmin').value : 1, high = l === 'e' ? +$('emax').value : 2;
+  // Difficulty beats language: a hard idea stays slow even when explained in Hindi.
+  if (lv === 'timepass') low = high = 2;
+  if (lv === 'hard'){ high = +$('hard').value; low = 1 }
+  const wanted = Math.min(high, Math.max(low, $('target').value / Math.max(spoken, 1)));
+  const current = player.getPlaybackRate();
+  // Stay put for small differences, so the voice does not wobble between two speeds.
+  if (current >= low && current <= high && (Math.abs(wanted - current) < .16 || now - lastSwitch < 1500)) return current;
+  return rates().reduce((a, b) => Math.abs(b - wanted) < Math.abs(a - wanted) ? b : a, 1);
+}
+function setRate(r){ if (player.getPlaybackRate() !== r){ player.setPlaybackRate(r); lastSwitch = Date.now() } }
+
+function tick(){
+  if (!ready) return;
+  const t = clock(), boost = +$('boost').value, hasAuto = $('auto').checked && wpm.length;
+  if (holding){
+    setRate(2);
+    // The embed cannot go above 2x. For 3x/4x: play 4 s at 2x, then jump over 2 s/4 s.
+    if (boost > 2){
+      if (hopFrom === null || t < hopFrom) hopFrom = t;
+      if (t - hopFrom >= 4){ const to = t + 4 * (boost / 2 - 1); player.seekTo(to, true); hopFrom = to }
+    }
+  } else setRate(hasAuto ? autoRate(Date.now()) : +$('manual').value);
+  $('rate').textContent = (holding ? boost : player.getPlaybackRate()) + 'x';
+  if (wpm.length) $('status').textContent = `Speaker now: ${Math.round(wpm[Math.floor(t)] || 0)} words/min${{h: ', Hindi', e: ', English'}[lang[Math.floor(t)]] || ''}${level[Math.floor(t)] ? ', ' + level[Math.floor(t)].replace('timepass', 'time-pass') : ''}`;
+  if (Date.now() - lastSave > 5000 && t > 5){ store.set('pos-' + videoId, t); lastSave = Date.now() }
+  drawMap();
+}
+function hold(on){
+  if (on === holding) return;
+  holding = on; hopFrom = null; lastSwitch = 0;
+  $('hold').classList.toggle('on', on);
+  if (on && ready) player.playVideo();
+  tick();
+}
+
+// ---- Speech speed strip ----
+function drawMap(){
+  const c = $('map'), g = c.getContext('2d'), k = devicePixelRatio || 1;
+  c.width = c.clientWidth * k; c.height = c.clientHeight * k;
+  const length = (ready && player.getDuration()) || wpm.length;
+  g.fillStyle = '#1c201e'; g.fillRect(0, 0, c.width, c.height);
+  if (!length) return;
+  for (let x = 0; x < c.width; x += 3 * k){
+    const part = wpm.slice(Math.floor(x / c.width * length), Math.floor((x + 3 * k) / c.width * length) + 1);
+    const mean = part.reduce((a, b) => a + b, 0) / (part.length || 1);
+    const h = Math.min(1, mean / 260) * c.height;
+    g.fillStyle = lang[Math.floor(x / c.width * length)] === 'e' ? '#5bb8ff' : '#ffd23f';
+    g.fillRect(x, c.height - h, 2 * k, h);
+  }
+  g.fillStyle = '#ff7a45'; g.fillRect(clock() / length * c.width - k, 0, 3 * k, c.height);
+}
+
+// ---- Loading ----
+async function load(){
+  const id = idFrom($('url').value);
+  if (!id){ $('status').textContent = 'That does not look like a YouTube link.'; return }
+  videoId = id; wpm = []; lang = []; level = []; $('mix').textContent = ''; $('topics').replaceChildren(); store.set('last', id); drawMap();
+  $('status').textContent = 'Loading captions…';
+  player.cueVideoById(id, +store.get('pos-' + id) || 0);
+  // 1. a lesson prepared in this repository, 2. a transcript pasted earlier on this device
+  let lesson = null;
+  try { const res = await fetch('lessons/' + id + '.json'); if (res.ok) lesson = await res.json() } catch {}
+  if (id !== videoId) return;               // another video was loaded meanwhile
+  const saved = store.get('text-' + id);
+  if (lesson){
+    computeWpm(lesson.lines.map(([t, words, lang, level]) => [t, 12, '', {words, lang, level}]));
+    showTopics(lesson.topics || []);
+  } else if (saved){ $('paste').value = saved; usePasted() }
+  else { $('status').textContent = 'No transcript for this video yet, so auto speed is off. Paste one below. Hold and manual speed already work.'; $('box').open = true }
+}
+function showTopics(topics){
+  for (const [t, name, lv] of topics){
+    const b = document.createElement('button');
+    b.className = lv;
+    b.textContent = `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}  ${name}` + (lv === 'normal' ? '' : ` (${lv.replace('timepass', 'time-pass')})`);
+    b.onclick = () => player.seekTo(t, true);
+    $('topics').append(b);
+  }
+}
+function usePasted(){
+  const lines = [];
+  for (const row of $('paste').value.split('\n')){
+    const m = row.trim().match(/^((?:\d+:)?\d{1,2}:\d{2})\s*(.*)$/);
+    if (m) lines.push([m[1].split(':').reduce((a, b) => a * 60 + +b, 0), 12, m[2]]);
+    else if (lines.length) lines[lines.length - 1][2] += ' ' + row;
+  }
+  if (!lines.length) return $('status').textContent = 'No timestamps found in that text.';
+  computeWpm(lines); store.set('text-' + videoId, $('paste').value);
+}
+window.onYouTubeIframeAPIReady = () => {
+  player = new YT.Player('player', {width: '100%', height: '100%',
+    playerVars: {fs: 0, rel: 0, playsinline: 1, origin: location.origin},
+    videoId: idFrom($('url').value),
+    events: {
+      onReady(){ ready = true; load(); setInterval(tick, 250) },
+      onError(e){ $('status').textContent = [101, 150].includes(e.data) ? 'The owner of this video does not allow embedding.' : 'YouTube error ' + e.data }
+    }});
+};
+
+// ---- Controls ----
+const jump = s => ready && player.seekTo(Math.max(0, clock() + s), true);
+const toggle = () => ready && (player.getPlayerState() === 1 ? player.pauseVideo() : player.playVideo());
+async function full(){
+  if (document.fullscreenElement) return document.exitFullscreen();
+  await $('stage').requestFullscreen();
+  try { await screen.orientation.lock('landscape') } catch {}   // phones only; laptops refuse
+}
+$('form').onsubmit = e => { e.preventDefault(); if (ready) load() };
+$('play').onclick = toggle; $('back').onclick = () => jump(-10); $('fwd').onclick = () => jump(10);
+$('full').onclick = full; $('use').onclick = usePasted;
+$('hold').onpointerdown = e => { $('hold').setPointerCapture(e.pointerId); hold(true) };
+$('hold').onpointerup = $('hold').onpointercancel = () => hold(false);
+$('hold').oncontextmenu = e => e.preventDefault();
+$('map').onclick = e => ready && player.seekTo(e.offsetX / $('map').clientWidth * (player.getDuration() || wpm.length), true);
+for (const id of ['target', 'manual', 'boost', 'auto', 'hmin', 'emax', 'hard']){
+  const el = $(id), key = el.type === 'checkbox' ? 'checked' : 'value', old = store.get(id);
+  if (old !== null) el[key] = key === 'checked' ? old === 'true' : old;
+  el.addEventListener('input', () => { store.set(id, el[key]); lastSwitch = 0; $('tv').textContent = $('target').value + ' words/min' });
+}
+$('tv').textContent = $('target').value + ' words/min';
+
+let spaceTimer = null;
+const typing = e => e.target.matches('input[type=text],textarea,select');
+addEventListener('keydown', e => {
+  if (typing(e) || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.code === 'Space'){
+    e.preventDefault();
+    if (!e.repeat) spaceTimer = setTimeout(() => { spaceTimer = null; hold(true) }, 250);
+  } else if (e.target.type !== 'range' && e.code === 'ArrowLeft') jump(-10);
+  else if (e.target.type !== 'range' && e.code === 'ArrowRight') jump(10);
+  else if (e.code === 'KeyA') $('auto').click();
+  else if (e.code === 'KeyF') full();
+});
+addEventListener('keyup', e => {
+  if (typing(e) || e.code !== 'Space') return;
+  e.preventDefault();                       // else a focused button would also be pressed
+  if (spaceTimer){ clearTimeout(spaceTimer); spaceTimer = null; toggle() }
+  hold(false);
+});
+// Clicking the video moves the keyboard into YouTube's frame. Take it back.
+addEventListener('blur', () => {
+  clearTimeout(spaceTimer); spaceTimer = null; hold(false);
+  setTimeout(() => { if (document.activeElement?.tagName === 'IFRAME'){ document.activeElement.blur(); window.focus() } }, 150);
+});
+addEventListener('resize', drawMap);
+</script><script src="https://www.youtube.com/iframe_api" onerror="$('status').textContent='Could not reach YouTube. Check the internet connection or ad blocker.'"></script>
+</body></html>
