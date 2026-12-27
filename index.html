@@ -18,10 +18,11 @@ button{cursor:pointer}button:hover{background:#2e3431}
 #hold.on{background:#ff7a45}
 #rate{font-size:30px;font-weight:800;min-width:92px;font-variant-numeric:tabular-nums}
 .row{margin-top:10px}label{display:flex;gap:8px;align-items:center}
-#target{width:190px;accent-color:#ffd23f}
+#target,#cut{width:190px;accent-color:#ffd23f}
 small,#status,#mix{color:#a9b0ab}#mix{margin:10px 0}#status{margin:10px 0}
 #rules div{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px;align-items:center;margin-top:8px}#rules .now{color:#ffd23f}
 #topics{display:grid;gap:6px;margin:14px 0}#topics div{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px}#topics button{text-align:left}#topics .hard button{border-color:#ff7a45}#topics .timepass{opacity:.6}#topics .now button{background:#3a3a22}
+#notes{padding-left:0;list-style:none}#notes li{margin:10px 0}#notes button{padding:3px 10px}
 summary{cursor:pointer;padding:10px 0}
 textarea{width:100%;height:110px;margin:8px 0}kbd{background:#2e3431;border-radius:4px;padding:1px 6px}
 @media(max-width:700px){main{padding:8px 10px 28px}#hold{order:-1;flex:1 0 100%;min-height:84px;font-size:20px}#rate{font-size:24px;min-width:66px}}
@@ -54,8 +55,11 @@ textarea{width:100%;height:110px;margin:8px 0}kbd{background:#2e3431;border-radi
 <details id="rulesBox"><summary>My speeds</summary>
 <p>Each kind of part has a slowest and a fastest speed. In between, slow talking plays faster. Set both the same for one fixed speed.</p>
 <div class="row"><button data-preset="careful">Careful</button><button data-preset="normal">Default</button><button data-preset="fast">Fast revision</button></div>
-<div id="rules"></div></details>
+<div id="rules"></div>
+<p><label>Count a line as English when at least <input id="cut" type="range" min="10" max="100" step="5" value="35"> <b id="cutv"></b></label></p>
+<small>The English cut-off works on prepared lessons only.</small></details>
 <div id="topics"></div>
+<details id="notesBox" hidden><summary>Check with your textbook</summary><p>AI-written notes on points that are easy to get wrong in the exam. They were made from the captions without seeing the board, so trust your textbook first.</p><ul id="notes"></ul></details>
 <details id="box"><summary>Paste a transcript</summary>
 <p>On YouTube, open the video description, choose “Show transcript”, copy everything with its timestamps and paste it here. It stays in this browser.</p>
 <textarea id="paste" aria-label="Transcript"></textarea><button id="use">Use this transcript</button></details>
@@ -63,6 +67,7 @@ textarea{width:100%;height:110px;margin:8px 0}kbd{background:#2e3431;border-radi
 <script>
 const $ = id => document.getElementById(id);
 let level = [];                           // level[s] = 'hard', 'normal', 'easy' or 'timepass' (prepared lessons only)
+let english = [];                         // english[s] = % of English words (prepared lessons only)
 let lang = [];                            // lang[s] = 'h' Hindi, 'e' English, '' unknown
 let player, ready = false, videoId = '', wpm = [], holding = false, lastSwitch = 0, hopFrom = null, lastSave = 0;
 
@@ -86,10 +91,10 @@ const ENGLISH = wordSet('the is are was were of and in it this that these those 
 // ---- Words per minute for every second of the video ----
 function computeWpm(lines){
   const words = [], score = [];           // words[s] = words spoken in second s; score: + Hindi, - English
-  level = [];
+  level = []; english = [];
   lines.forEach(([start, dur, text, given], i) => {
     const said = text.replace(/\[.*?\]/g, ' ').split(/[\s-]+/).map(clean).filter(Boolean), n = given ? given.words : said.length;
-    const sc = given ? {h: 4, e: -4}[given.lang] || 0 : said.reduce((sum, w) => sum + HINDI.has(w) - ENGLISH.has(w), 0);
+    const sc = given ? 0 : said.reduce((sum, w) => sum + HINDI.has(w) - ENGLISH.has(w), 0);
     // Captions overlap on screen, so a line's speech ends when the next line starts.
     const next = lines[i + 1] ? lines[i + 1][0] : Infinity;
     const end = Math.max(start + .3, Math.min(start + dur, next));
@@ -97,7 +102,7 @@ function computeWpm(lines){
       const share = (Math.min(end, s + 1) - Math.max(start, s)) / (end - start);
       words[s] = (words[s] || 0) + n * share;
       score[s] = (score[s] || 0) + sc * share;
-      if (given) level[s] = given.level;
+      if (given){ level[s] = given.level; english[s] = given.eng }
     }
   });
   const total = [0];                      // running total makes each window one subtraction
@@ -113,20 +118,25 @@ function computeWpm(lines){
     for (let i = s - 3; i <= s + 3; i++) sum += score[i] || 0;
     lang[s] = sum >= 1 ? 'h' : sum <= -1 ? 'e' : lang[s - 1] || '';
   }
+  labelLanguage();
+}
+// In a prepared lesson the English share of each line is known. You choose the cut-off.
+function labelLanguage(){
+  if (english.length) lang = Array.from(english, e => e === undefined ? '' : e >= +$('cut').value ? 'e' : 'h');
   const known = lang.filter(Boolean).length, hindi = lang.filter(l => l === 'h').length;
   const pct = Math.round(100 * hindi / (known || 1));
   $('mix').textContent = !known ? 'Could not tell the language from these captions.'
-    : `Captions look ${pct}% Hindi (yellow), ${100 - pct}% English (blue).`
-      + (pct < 5 || pct > 95 ? ' If that is wrong for this video, YouTube wrote its captions in one language only and the Hindi/English speeds cannot be trusted.' : '');
+    : english.length ? `${100 - pct}% of the lecture counts as English-heavy (blue in the strip).`
+    : `Captions look ${pct}% Hindi (yellow), ${100 - pct}% English (blue).`;
   drawMap();
 }
 
 // ---- Your speed rules ----
 // [key, name, default slowest, default fastest]. Slowest 'skip' jumps over the part.
 const RULES = [
-  ['hard-h', 'Hard, in Hindi', 1, 1.25], ['hard-e', 'Hard, in English', 1, 1],
-  ['normal-h', 'Normal, in Hindi', 1.5, 2], ['normal-e', 'Normal, in English', 1, 1.25],
-  ['easy-h', 'Easy, in Hindi', 1.75, 2], ['easy-e', 'Easy, in English', 1.25, 1.5],
+  ['hard-h', 'Hard, mostly Hindi', 1, 1.25], ['hard-e', 'Hard, English-heavy', 1, 1],
+  ['normal-h', 'Normal, mostly Hindi', 1.5, 2], ['normal-e', 'Normal, English-heavy', 1, 1.25],
+  ['easy-h', 'Easy, mostly Hindi', 1.75, 2], ['easy-e', 'Easy, English-heavy', 1.25, 1.5],
   ['exam', 'Exam tips', 1, 1.25], ['timepass', 'Time-pass', 2, 2], ['silence', 'Silence', 2, 2]
 ];
 const PRESETS = {
@@ -241,7 +251,7 @@ function drawMap(){
 async function load(){
   const id = idFrom($('url').value);
   if (!id){ $('status').textContent = 'That does not look like a YouTube link.'; return }
-  videoId = id; wpm = []; lang = []; level = []; $('mix').textContent = ''; $('topics').replaceChildren(); store.set('last', id); drawMap();
+  videoId = id; wpm = []; lang = []; level = []; english = []; $('mix').textContent = ''; $('topics').replaceChildren(); $('notesBox').hidden = true; store.set('last', id); drawMap();
   $('status').textContent = 'Loading captions…';
   player.cueVideoById(id, +store.get('pos-' + id) || 0);
   // 1. a lesson prepared in this repository, 2. a transcript pasted earlier on this device
@@ -250,8 +260,16 @@ async function load(){
   if (id !== videoId) return;               // another video was loaded meanwhile
   const saved = store.get('text-' + id);
   if (lesson){
-    computeWpm(lesson.lines.map(([t, words, lang, level]) => [t, 12, '', {words, lang, level}]));
+    computeWpm(lesson.lines.map(([t, words, eng, level]) => [t, 20, '', {words, eng, level}]));
     showTopics(lesson.topics || []);
+    $('notesBox').hidden = !(lesson.notes || []).length;
+    $('notes').replaceChildren(...(lesson.notes || []).map(([t, text]) => {
+      const li = document.createElement('li'), go = document.createElement('button');
+      go.textContent = `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
+      go.onclick = () => player.seekTo(t, true);
+      li.append(go, ' ' + text);
+      return li;
+    }));
   } else if (saved){ $('paste').value = saved; usePasted() }
   else { $('status').textContent = 'No transcript for this video yet, so auto speed is off. Paste one below. Hold and manual speed already work.'; $('box').open = true }
 }
@@ -319,13 +337,15 @@ $('hold').onpointerdown = e => { $('hold').setPointerCapture(e.pointerId); hold(
 $('hold').onpointerup = $('hold').onpointercancel = () => hold(false);
 $('hold').oncontextmenu = e => e.preventDefault();
 $('map').onclick = e => ready && player.seekTo(e.offsetX / $('map').clientWidth * (player.getDuration() || wpm.length), true);
-for (const id of ['target', 'manual', 'boost', 'auto', 'step']){
+for (const id of ['target', 'manual', 'boost', 'auto', 'step', 'cut']){
   const el = $(id), key = el.type === 'checkbox' ? 'checked' : 'value', old = store.get(id);
   if (old !== null) el[key] = key === 'checked' ? old === 'true' : old;
   el.addEventListener('input', () => { store.set(id, el[key]); lastSwitch = 0; $('tv').textContent = $('target').value + ' words/min' });
 }
 $('tv').textContent = $('target').value + ' words/min';
 
+const cutText = () => { $('cutv').textContent = $('cut').value + '% of words' };
+$('cut').addEventListener('input', () => { cutText(); if (english.length) labelLanguage() }); cutText();
 const stepText = () => { $('back').textContent = `−${$('step').value} s`; $('fwd').textContent = `+${$('step').value} s` };
 $('step').addEventListener('input', stepText); stepText();
 document.querySelectorAll('[data-preset]').forEach(b => b.onclick = () => { rules = structuredClone(PRESETS[b.dataset.preset]); saveRules() });
