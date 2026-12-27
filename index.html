@@ -11,8 +11,8 @@ button{cursor:pointer}button:hover{background:#2e3431}
 :focus-visible{outline:2px solid #ffd23f;outline-offset:2px}
 #stage{margin-top:12px;background:#101211}
 #video{aspect-ratio:16/9;background:#000}#video iframe{width:100%;height:100%;display:block;border:0}
-#stage:fullscreen{display:flex;flex-direction:column;padding:0 12px 10px}
-#stage:fullscreen #video{flex:1;min-height:0;aspect-ratio:auto}
+#stage.full{position:fixed;inset:0;z-index:9;margin:0;display:flex;flex-direction:column;padding:0 12px 10px}
+#stage.full #video{flex:1;min-height:0;aspect-ratio:auto}
 #map{width:100%;height:44px;display:block;margin:10px 0;cursor:pointer}
 #hold{flex:1;min-width:220px;min-height:52px;background:#ffd23f;color:#15130a;border:0;font-weight:700;touch-action:none;user-select:none;-webkit-user-select:none}
 #hold.on{background:#ff7a45}
@@ -23,13 +23,21 @@ small,#status,#mix{color:#a9b0ab}#mix{margin:10px 0}#status{margin:10px 0}
 #rules div{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px;align-items:center;margin-top:8px}#rules .now{color:#ffd23f}
 #topics{display:grid;gap:6px;margin:14px 0}#topics div{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px}#topics button{text-align:left}#topics .hard button{border-color:#ff7a45}#topics .timepass{opacity:.6}#topics .now button{background:#3a3a22}
 #notes{padding-left:0;list-style:none}#notes li{margin:10px 0}#notes button{padding:3px 10px}
+#mark.saved{background:#ffd23f;color:#15130a}#marks div{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:6px;margin-top:6px}#marks input{min-width:0;width:100%}
 summary{cursor:pointer;padding:10px 0}
 textarea{width:100%;height:110px;margin:8px 0}kbd{background:#2e3431;border-radius:4px;padding:1px 6px}
-@media(max-width:700px){main{padding:8px 10px 28px}#hold{order:-1;flex:1 0 100%;min-height:84px;font-size:20px}#rate{font-size:24px;min-width:66px}}
+@media(max-width:700px){main{padding:8px 10px 28px}#hold,#full{order:-1;min-height:84px;font-size:18px}#hold{flex:1 1 55%;min-width:0}#full{flex:0 1 30%}#rate{font-size:24px;min-width:66px}}
 @media(pointer:coarse){#keys{display:none}}
-@media(orientation:landscape) and (max-height:520px){
- #stage:fullscreen{padding:0 6px 4px}#stage:fullscreen #map,#stage:fullscreen label,#stage:fullscreen #play{display:none}
- #stage:fullscreen .row{margin-top:4px;flex-wrap:nowrap}#stage:fullscreen #hold{order:0;flex:1;min-height:48px;font-size:16px}#stage:fullscreen button{white-space:nowrap}}
+/* Full screen, phone sideways: controls sit in the side bars, the video gets the full height */
+@media(orientation:landscape){
+ #stage.full{display:grid;grid-template:repeat(6,minmax(0,1fr))/64px minmax(0,1fr) 64px;gap:4px;padding:0}
+ #stage.full #video{grid-area:1/2/7/3;width:100%;height:100%}
+ #stage.full .row{display:contents}#stage.full #map,#stage.full label{display:none}
+ #stage.full button,#stage.full #rate{grid-column:1;min-width:0;min-height:0;padding:2px;font-size:13px}
+ #stage.full #rate{grid-row:1;font-size:20px;align-self:center;text-align:center}
+ #stage.full #full{grid-row:2}#stage.full #play{grid-row:3}#stage.full #back{grid-row:4}#stage.full #fwd{grid-row:5}#stage.full #mark{grid-row:6}
+ #stage.full #hold{grid-area:1/3/7/4;font-size:14px}
+}
 </style></head><body><main>
 <form id="form"><input id="url" type="text" aria-label="YouTube link" value="https://www.youtube.com/live/CM0FFzpAxao"><button>Load</button></form>
 <div id="stage">
@@ -38,6 +46,7 @@ textarea{width:100%;height:110px;margin:8px 0}kbd{background:#2e3431;border-radi
  <div class="row">
   <span id="rate">1x</span>
   <button id="play">Play / pause</button><button id="back">−10 s</button><button id="fwd">+10 s</button>
+  <button id="mark">Bookmark</button>
   <button id="hold">Hold to speed up</button>
   <label>at <select id="boost"><option value="1.5">1.5x</option><option value="1.75">1.75x</option><option value="2" selected>2x</option><option value="3">3x (skips)</option><option value="4">4x (skips)</option><option value="6">6x (skips)</option><option value="8">8x (skips)</option></select></label>
   <button id="full">Full screen</button>
@@ -51,7 +60,8 @@ textarea{width:100%;height:110px;margin:8px 0}kbd{background:#2e3431;border-radi
 </div>
 <p id="status" role="status">Loading…</p>
 <p id="mix"></p>
-<small><span id="keys">Hold <kbd>Space</kbd> to speed up, tap it to play or pause. <kbd>←</kbd> <kbd>→</kbd> jump, <kbd>A</kbd> auto speed, <kbd>F</kbd> full screen.</span> In the strip, bar height is speech speed: low bars get played faster.</small>
+<small><span id="keys">Hold <kbd>Space</kbd> to speed up, tap it to play or pause. <kbd>←</kbd> <kbd>→</kbd> jump, <kbd>A</kbd> auto speed, <kbd>B</kbd> bookmark, <kbd>F</kbd> full screen.</span> In the strip, bar height is speech speed: low bars get played faster. White lines are your bookmarks.</small>
+<details id="marksBox" open hidden><summary>My bookmarks</summary><div id="marks"></div></details>
 <details id="rulesBox"><summary>My speeds</summary>
 <p>Each kind of part has a slowest and a fastest speed. In between, slow talking plays faster. Set both the same for one fixed speed.</p>
 <div class="row"><button data-preset="careful">Careful</button><button data-preset="normal">Default</button><button data-preset="fast">Fast revision</button></div>
@@ -244,6 +254,7 @@ function drawMap(){
     g.fillStyle = lang[Math.floor(x / c.width * length)] === 'e' ? '#5bb8ff' : '#ffd23f';
     g.fillRect(x, c.height - h, 2 * k, h);
   }
+  g.fillStyle = '#fff'; for (const [t] of marks) g.fillRect(t / length * c.width - k, 0, 2 * k, c.height);
   g.fillStyle = '#ff7a45'; g.fillRect(clock() / length * c.width - k, 0, 3 * k, c.height);
 }
 
@@ -251,7 +262,7 @@ function drawMap(){
 async function load(){
   const id = idFrom($('url').value);
   if (!id){ $('status').textContent = 'That does not look like a YouTube link.'; return }
-  videoId = id; wpm = []; lang = []; level = []; english = []; $('mix').textContent = ''; $('topics').replaceChildren(); $('notesBox').hidden = true; store.set('last', id); drawMap();
+  videoId = id; wpm = []; lang = []; level = []; english = []; $('mix').textContent = ''; $('topics').replaceChildren(); $('notesBox').hidden = true; store.set('last', id); loadMarks(); drawMap();
   $('status').textContent = 'Loading captions…';
   player.cueVideoById(id, +store.get('pos-' + id) || 0);
   // 1. a lesson prepared in this repository, 2. a transcript pasted earlier on this device
@@ -325,11 +336,55 @@ window.onYouTubeIframeAPIReady = () => {
 // ---- Controls ----
 const jump = s => ready && player.seekTo(Math.max(0, clock() + s), true);
 const toggle = () => ready && (player.getPlayerState() === 1 ? player.pauseVideo() : player.playVideo());
+// ---- Bookmarks: one tap saves, stored on this device for each video ----
+const mmss = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
+let marks = [], markTimer;                          // each bookmark is [seconds, note]
+function loadMarks(){
+  try { marks = JSON.parse(store.get('marks-' + videoId) || '[]') } catch { marks = [] }
+  drawMarks();
+}
+function saveMarks(){ store.set('marks-' + videoId, JSON.stringify(marks)); drawMarks() }
+function addMark(){
+  if (!ready) return;
+  const t = Math.max(0, Math.floor(clock()) - 5);   // you tap just after hearing it, so start 5 s earlier
+  if (!marks.some(m => Math.abs(m[0] - t) < 3)){
+    const topic = [...$('topics').children].findLast(x => +x.dataset.t <= t);
+    marks.push([t, topic ? topic.querySelector('button').textContent.replace(/^\S+\s+/, '') : '']);
+    marks.sort((a, b) => a[0] - b[0]);
+    saveMarks();
+  }
+  $('mark').textContent = 'Saved ' + mmss(t); $('mark').classList.add('saved');
+  clearTimeout(markTimer);
+  markTimer = setTimeout(() => { $('mark').textContent = 'Bookmark'; $('mark').classList.remove('saved') }, 1500);
+}
+function drawMarks(){
+  $('marksBox').hidden = !marks.length;
+  $('marks').replaceChildren(...marks.map(m => {
+    const row = document.createElement('div'), go = document.createElement('button'), note = document.createElement('input'), del = document.createElement('button');
+    go.textContent = mmss(m[0]); go.onclick = () => { player.seekTo(m[0], true); player.playVideo() };
+    note.type = 'text'; note.value = m[1]; note.placeholder = 'Add a note'; note.setAttribute('aria-label', 'Note for ' + mmss(m[0]));
+    note.oninput = () => { m[1] = note.value; store.set('marks-' + videoId, JSON.stringify(marks)) };
+    del.textContent = 'Delete'; del.onclick = () => { marks = marks.filter(x => x !== m); saveMarks() };
+    row.append(go, note, del);
+    return row;
+  }));
+}
+$('mark').onclick = addMark;
+
+function showFull(on){
+  $('stage').classList.toggle('full', on);
+  $('full').textContent = on ? 'Exit' : 'Full screen';
+}
 async function full(){
-  if (document.fullscreenElement) return document.exitFullscreen();
-  await $('stage').requestFullscreen();
+  if ($('stage').classList.contains('full')){
+    if (document.fullscreenElement) await document.exitFullscreen();
+    return showFull(false);
+  }
+  showFull(true);                                   // fills the window even if the browser refuses the next line
+  try { await $('stage').requestFullscreen() } catch { return }
   try { await screen.orientation.lock('landscape') } catch {}   // phones only; laptops refuse
 }
+document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement) showFull(false) });
 $('form').onsubmit = e => { e.preventDefault(); if (ready) load() };
 $('play').onclick = toggle; $('back').onclick = () => jump(-$('step').value); $('fwd').onclick = () => jump(+$('step').value);
 $('full').onclick = full; $('use').onclick = usePasted;
@@ -361,6 +416,7 @@ addEventListener('keydown', e => {
   } else if (e.target.type !== 'range' && e.code === 'ArrowLeft') jump(-$('step').value);
   else if (e.target.type !== 'range' && e.code === 'ArrowRight') jump(+$('step').value);
   else if (e.code === 'KeyA') $('auto').click();
+  else if (e.code === 'KeyB') addMark();
   else if (e.code === 'KeyF') full();
 });
 addEventListener('keyup', e => {
