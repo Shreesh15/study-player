@@ -56,6 +56,9 @@ textarea{width:100%;height:110px;margin:8px 0}kbd{background:#2e3431;border-radi
 <p>YouTube limits videos on other sites to 2x. Fast mode runs your speeds on youtube.com itself, with no skipping. Set it up once:</p>
 <ol><li>Tap <b>Copy fast mode</b>.</li><li>In Chrome, bookmark any page. Edit that bookmark: name it <b>fast</b>, delete its URL and paste.</li><li>Open the lecture on <b>m.youtube.com</b> in Chrome, not in the YouTube app, and start it.</li><li>Type <b>fast</b> in the address bar and tap the bookmark. Do this step each time you open a video.</li></ol>
 <p>Hold the video for your hold speed. Run it again to switch it off. If you change your speeds, copy it again.</p>
+<p>Fast mode puts two small speed buttons in the corner of YouTube's screen. Tap one to use that speed, tap it again to go back.</p>
+<div class="row"><label>Buttons <select id="b1"><option value="1">1x</option><option value="1.5">1.5x</option><option value="2">2x</option><option value="2.5">2.5x</option><option value="3" selected>3x</option><option value="3.5">3.5x</option><option value="4">4x</option><option value="5">5x</option><option value="6">6x</option><option value="8">8x</option></select></label><label>and <select id="b2"><option value="1">1x</option><option value="1.5">1.5x</option><option value="2">2x</option><option value="2.5">2.5x</option><option value="3">3x</option><option value="3.5">3.5x</option><option value="4">4x</option><option value="5" selected>5x</option><option value="6">6x</option><option value="8">8x</option></select></label>
+<label>Corner <select id="corner"><option value="right">Bottom right</option><option value="left">Bottom left</option></select></label></div><br>
 <button id="copyFast">Copy fast mode</button> <span id="copied" role="status"></span>
 <textarea id="fastCode" aria-label="Fast mode code" readonly hidden></textarea></details>
 <details id="rulesBox"><summary>My speeds</summary>
@@ -246,11 +249,24 @@ function hold(on){
 // ---- Fast mode ----
 // This function does not run here. It is copied, with your speeds, into a bookmark that runs
 // on youtube.com. plan = [second, speed, second, speed, ...] for the video called id.
-function fastMode(id, plan, holdSpeed, base){
+function fastMode(id, plan, holdSpeed, base, buttons, corner){
   if (window.studyFast){ window.studyFast(); return }          // second run switches it off
   const label = document.createElement('div');
   label.style.cssText = 'position:fixed;top:60px;left:50%;transform:translateX(-50%);z-index:2147483647;background:#000b;color:#fff;font:600 16px sans-serif;padding:6px 14px;border-radius:18px;pointer-events:none';
-  let held = false, timer, hide, last;
+  let held = false, timer, hide, last, picked = 0;            // picked = speed chosen with a corner button
+  const panel = document.createElement('div');
+  panel.style.cssText = `position:fixed;bottom:84px;${corner}:12px;z-index:2147483647;display:flex;flex-direction:column;gap:10px`;
+  const paint = () => [...panel.children].forEach(b => {
+    const on = +b.dataset.speed === picked;
+    b.style.background = on ? '#ffd23f' : '#0008'; b.style.color = on ? '#000' : '#fff'; b.style.opacity = on ? 1 : .6;
+  });
+  for (const speed of buttons){
+    const b = document.createElement('button');
+    b.textContent = speed + 'x'; b.dataset.speed = speed;
+    b.style.cssText = 'width:52px;height:52px;border:0;border-radius:50%;font:700 16px sans-serif;padding:0;touch-action:manipulation';
+    b.onclick = e => { e.stopPropagation(); picked = picked === speed ? 0 : speed; paint(); tick() };
+    panel.append(b);
+  }
   const video = () => document.querySelector('.html5-main-video') || document.querySelector('video');
   const say = text => {
     (document.fullscreenElement || document.body).append(label);
@@ -258,15 +274,18 @@ function fastMode(id, plan, holdSpeed, base){
     clearTimeout(hide); hide = setTimeout(() => { label.hidden = true }, 1200);
   };
   const tick = () => {
-    const v = video();
+    const v = video(), home = document.fullscreenElement || document.body;
+    if (panel.parentNode !== home) home.append(panel);          // follow the video into full screen
     if (!v || document.querySelector('.ad-showing')) return;    // leave advertisements alone
     let speed = base;
     if (location.href.includes(id)) for (let i = 0; i < plan.length && plan[i] <= v.currentTime; i += 2) speed = plan[i + 1];
+    if (picked) speed = picked;
     if (held) speed = holdSpeed;
     if (v.playbackRate !== speed) v.playbackRate = speed;
     if (speed !== last){ last = speed; say(speed + 'x') }
   };
   const down = e => {
+    if (panel.contains(e.target)) return;
     const v = video(); if (!v) return;
     const p = e.touches ? e.touches[0] : e, b = v.getBoundingClientRect();
     if (p.clientX < b.left || p.clientX > b.right || p.clientY < b.top || p.clientY > b.bottom) return;
@@ -277,12 +296,12 @@ function fastMode(id, plan, holdSpeed, base){
   events.forEach(([n, f]) => document.addEventListener(n, f, {capture: true, passive: true}));
   const loop = setInterval(tick, 200);
   window.studyFast = () => {
-    clearInterval(loop); up();
+    clearInterval(loop); up(); panel.remove();
     events.forEach(([n, f]) => document.removeEventListener(n, f, {capture: true}));
     const v = video(); if (v) v.playbackRate = 1;
     say('Fast mode off'); delete window.studyFast;
   };
-  say('Fast mode on'); tick();
+  paint(); say('Fast mode on'); tick();
 }
 function speedPlan(){
   const plan = [];
@@ -297,7 +316,7 @@ function speedPlan(){
   return plan;
 }
 $('copyFast').onclick = async () => {
-  const args = [videoId, speedPlan(), +$('boost').value, +$('manual').value].map(x => JSON.stringify(x)).join();
+  const args = [videoId, speedPlan(), +$('boost').value, +$('manual').value, [...new Set([+$('b1').value, +$('b2').value])], $('corner').value].map(x => JSON.stringify(x)).join();
   const code = 'javascript:' + encodeURIComponent(`(${fastMode})(${args})`);
   $('fastCode').value = code;
   try { await navigator.clipboard.writeText(code); $('copied').textContent = 'Copied. Now do step 2.' }
@@ -499,7 +518,7 @@ layer.oncontextmenu = e => e.preventDefault();
 layer.addEventListener('touchmove', e => { if (holding) e.preventDefault() }, {passive: false});
 for (const b of $('icons').children) b.addEventListener('click', openControls);
 $('map').onclick = e => ready && player.seekTo(e.offsetX / $('map').clientWidth * (player.getDuration() || wpm.length), true);
-for (const id of ['target', 'manual', 'boost', 'auto', 'step', 'cut']){
+for (const id of ['target', 'manual', 'boost', 'auto', 'step', 'cut', 'b1', 'b2', 'corner']){
   const el = $(id), key = el.type === 'checkbox' ? 'checked' : 'value', old = store.get(id);
   if (old !== null) el[key] = key === 'checked' ? old === 'true' : old;
   el.addEventListener('input', () => { store.set(id, el[key]); lastSwitch = 0; $('tv').textContent = $('target').value + ' words/min' });
