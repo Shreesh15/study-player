@@ -20,7 +20,9 @@ button{cursor:pointer}button:hover{background:#2e3431}
 .row{margin-top:10px}label{display:flex;gap:8px;align-items:center}
 #target{width:190px;accent-color:#ffd23f}
 small,#status,#mix{color:#a9b0ab}#mix{margin:10px 0}#status{margin:10px 0}
-#topics{display:grid;gap:6px;margin:14px 0}#topics button{text-align:left}#topics .hard{border-color:#ff7a45}#topics .timepass{opacity:.6}
+#rules div{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px;align-items:center;margin-top:8px}#rules .now{color:#ffd23f}
+#topics{display:grid;gap:6px;margin:14px 0}#topics div{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px}#topics button{text-align:left}#topics .hard button{border-color:#ff7a45}#topics .timepass{opacity:.6}#topics .now button{background:#3a3a22}
+summary{cursor:pointer;padding:10px 0}
 textarea{width:100%;height:110px;margin:8px 0}kbd{background:#2e3431;border-radius:4px;padding:1px 6px}
 @media(max-width:700px){main{padding:8px 10px 28px}#hold{order:-1;flex:1 0 100%;min-height:84px;font-size:20px}#rate{font-size:24px;min-width:66px}}
 @media(pointer:coarse){#keys{display:none}}
@@ -36,21 +38,23 @@ textarea{width:100%;height:110px;margin:8px 0}kbd{background:#2e3431;border-radi
   <span id="rate">1x</span>
   <button id="play">Play / pause</button><button id="back">−10 s</button><button id="fwd">+10 s</button>
   <button id="hold">Hold to speed up</button>
-  <label>at <select id="boost"><option value="2">2x</option><option value="3">3x (skips)</option><option value="4">4x (skips)</option></select></label>
+  <label>at <select id="boost"><option value="1.5">1.5x</option><option value="1.75">1.75x</option><option value="2" selected>2x</option><option value="3">3x (skips)</option><option value="4">4x (skips)</option><option value="6">6x (skips)</option><option value="8">8x (skips)</option></select></label>
   <button id="full">Full screen</button>
  </div>
 </div>
 <div class="row">
  <label><input id="auto" type="checkbox" checked> Auto speed</label>
- <label>Target <input id="target" type="range" min="100" max="350" step="10" value="220"> <b id="tv"></b></label>
- <label>Hindi at least <select id="hmin"><option value="1">1x</option><option value="1.25">1.25x</option><option value="1.5" selected>1.5x</option><option value="1.75">1.75x</option><option value="2">2x</option></select></label>
- <label>English at most <select id="emax"><option value="1">1x</option><option value="1.25" selected>1.25x</option><option value="1.5">1.5x</option><option value="1.75">1.75x</option><option value="2">2x</option></select></label>
- <label>Hard parts at most <select id="hard"><option value="1">1x</option><option value="1.25" selected>1.25x</option><option value="1.5">1.5x</option><option value="1.75">1.75x</option><option value="2">2x</option></select></label>
- <label>Speed when auto is off <select id="manual"><option>1</option><option>1.25</option><option>1.5</option><option>1.75</option><option>2</option></select></label>
+ <label>Target <input id="target" type="range" min="60" max="500" step="10" value="220"> <b id="tv"></b></label>
+ <label>Speed when auto is off <select id="manual"><option>0.5</option><option>0.75</option><option selected>1</option><option>1.25</option><option>1.5</option><option>1.75</option><option>2</option></select></label>
+ <label>Jump by <select id="step"><option value="5">5 s</option><option value="10" selected>10 s</option><option value="15">15 s</option><option value="30">30 s</option></select></label>
 </div>
 <p id="status" role="status">Loading…</p>
 <p id="mix"></p>
-<small><span id="keys">Hold <kbd>Space</kbd> to speed up, tap it to play or pause. <kbd>←</kbd> <kbd>→</kbd> jump 10 s, <kbd>A</kbd> auto speed, <kbd>F</kbd> full screen.</span> In the strip, bar height is speech speed: low bars get played faster.</small>
+<small><span id="keys">Hold <kbd>Space</kbd> to speed up, tap it to play or pause. <kbd>←</kbd> <kbd>→</kbd> jump, <kbd>A</kbd> auto speed, <kbd>F</kbd> full screen.</span> In the strip, bar height is speech speed: low bars get played faster.</small>
+<details id="rulesBox"><summary>My speeds</summary>
+<p>Each kind of part has a slowest and a fastest speed. In between, slow talking plays faster. Set both the same for one fixed speed.</p>
+<div class="row"><button data-preset="careful">Careful</button><button data-preset="normal">Default</button><button data-preset="fast">Fast revision</button></div>
+<div id="rules"></div></details>
 <div id="topics"></div>
 <details id="box"><summary>Paste a transcript</summary>
 <p>On YouTube, open the video description, choose “Show transcript”, copy everything with its timestamps and paste it here. It stays in this browser.</p>
@@ -117,24 +121,73 @@ function computeWpm(lines){
   drawMap();
 }
 
+// ---- Your speed rules ----
+// [key, name, default slowest, default fastest]. Slowest 'skip' jumps over the part.
+const RULES = [
+  ['hard-h', 'Hard, in Hindi', 1, 1.25], ['hard-e', 'Hard, in English', 1, 1],
+  ['normal-h', 'Normal, in Hindi', 1.5, 2], ['normal-e', 'Normal, in English', 1, 1.25],
+  ['easy-h', 'Easy, in Hindi', 1.75, 2], ['easy-e', 'Easy, in English', 1.25, 1.5],
+  ['exam', 'Exam tips', 1, 1.25], ['timepass', 'Time-pass', 2, 2], ['silence', 'Silence', 2, 2]
+];
+const PRESETS = {
+  careful: {'hard-h': [1, 1], 'hard-e': [.75, 1], 'normal-h': [1.25, 1.5], 'normal-e': [1, 1], 'easy-h': [1.5, 1.75], 'easy-e': [1, 1.25], exam: [1, 1], timepass: [2, 2], silence: [1.5, 1.5]},
+  normal: Object.fromEntries(RULES.map(([k, , a, b]) => [k, [a, b]])),
+  fast: {'hard-h': [1.25, 1.5], 'hard-e': [1, 1.25], 'normal-h': [2, 2], 'normal-e': [1.5, 1.75], 'easy-h': [2, 2], 'easy-e': [1.75, 2], exam: [1.25, 1.5], timepass: ['skip', 'skip'], silence: [2, 2]}
+};
+let rules = structuredClone(PRESETS.normal);
+try { Object.assign(rules, JSON.parse(store.get('rules') || '{}')) } catch {}
+
+function drawRules(){
+  const speeds = [.5, .75, 1, 1.25, 1.5, 1.75, 2];
+  $('rules').replaceChildren(...RULES.map(([key, name]) => {
+    const row = document.createElement('div'), label = document.createElement('span');
+    row.dataset.key = key; label.textContent = name; row.append(label);
+    [0, 1].forEach(end => {
+      const pick = document.createElement('select');
+      pick.id = key + (end ? '-max' : '-min');
+      pick.setAttribute('aria-label', name + (end ? ', fastest' : ', slowest'));
+      for (const v of speeds) pick.add(new Option(v + 'x', v));
+      if (key === 'timepass') pick.add(new Option('Skip', 'skip'));
+      pick.value = rules[key][end];
+      pick.onchange = () => {
+        const v = pick.value === 'skip' ? 'skip' : +pick.value, both = rules[key], other = both[1 - end];
+        both[end] = v;
+        // Keep the pair sensible: slowest can never be above fastest.
+        if (v === 'skip' || other === 'skip' || (end ? v < other : v > other)) both[1 - end] = v;
+        saveRules();
+      };
+      row.append(pick);
+    });
+    return row;
+  }));
+}
+function saveRules(){ store.set('rules', JSON.stringify(rules)); lastSwitch = 0; drawRules() }
+
+function ruleKey(s){
+  const lv = level[s] || 'normal';
+  if (lv === 'timepass' || lv === 'exam') return lv;
+  if (wpm[s] < 20) return 'silence';
+  return lang[s] ? lv + '-' + lang[s] : '';      // language unknown: no limits except 1x to 2x
+}
+function skipTimepass(){
+  let s = Math.floor(clock());
+  if (player.getPlayerState() !== 1 || ruleKey(s) !== 'timepass' || rules.timepass[0] !== 'skip') return;
+  while (s < wpm.length && ruleKey(s) === 'timepass') s++;
+  player.seekTo(s, true);
+}
+
 // ---- Choosing the speed ----
-function rates(){ return player.getAvailablePlaybackRates().filter(r => r >= 1) }
+function rates(){ return player.getAvailablePlaybackRates().filter(r => r >= .5) }
 function autoRate(now){
   const spoken = wpm[Math.floor(clock())];
   if (spoken === undefined) return +$('manual').value;   // beyond the captions: do not guess
-  // Hindi never slower than its minimum, English never faster than its maximum.
-  // Real silence (under 20 words/min) has no language and may go to 2x.
-  const l = spoken < 20 ? '' : lang[Math.floor(clock())];
-  const lv = level[Math.floor(clock())];
-  let low = l === 'h' ? +$('hmin').value : 1, high = l === 'e' ? +$('emax').value : 2;
-  // Difficulty beats language: a hard idea stays slow even when explained in Hindi.
-  if (lv === 'timepass') low = high = 2;
-  if (lv === 'hard'){ high = +$('hard').value; low = 1 }
+  const [a, b] = rules[ruleKey(Math.floor(clock()))] || [1, 2];
+  const low = a === 'skip' ? 2 : a, high = b === 'skip' ? 2 : b;
   const wanted = Math.min(high, Math.max(low, $('target').value / Math.max(spoken, 1)));
   const current = player.getPlaybackRate();
   // Stay put for small differences, so the voice does not wobble between two speeds.
   if (current >= low && current <= high && (Math.abs(wanted - current) < .16 || now - lastSwitch < 1500)) return current;
-  return rates().reduce((a, b) => Math.abs(b - wanted) < Math.abs(a - wanted) ? b : a, 1);
+  return rates().reduce((a, b) => Math.abs(b - wanted) < Math.abs(a - wanted) ? b : a);
 }
 function setRate(r){ if (player.getPlaybackRate() !== r){ player.setPlaybackRate(r); lastSwitch = Date.now() } }
 
@@ -142,16 +195,21 @@ function tick(){
   if (!ready) return;
   const t = clock(), boost = +$('boost').value, hasAuto = $('auto').checked && wpm.length;
   if (holding){
-    setRate(2);
+    setRate(Math.min(2, boost));
     // The embed cannot go above 2x. For 3x/4x: play 4 s at 2x, then jump over 2 s/4 s.
     if (boost > 2){
       if (hopFrom === null || t < hopFrom) hopFrom = t;
       if (t - hopFrom >= 4){ const to = t + 4 * (boost / 2 - 1); player.seekTo(to, true); hopFrom = to }
     }
-  } else setRate(hasAuto ? autoRate(Date.now()) : +$('manual').value);
+  } else if (hasAuto) skipTimepass();
+  if (!holding) setRate(hasAuto ? autoRate(Date.now()) : +$('manual').value);
   $('rate').textContent = (holding ? boost : player.getPlaybackRate()) + 'x';
-  if (wpm.length) $('status').textContent = `Speaker now: ${Math.round(wpm[Math.floor(t)] || 0)} words/min${{h: ', Hindi', e: ', English'}[lang[Math.floor(t)]] || ''}${level[Math.floor(t)] ? ', ' + level[Math.floor(t)].replace('timepass', 'time-pass') : ''}`;
+  if (wpm.length) $('status').textContent = `Speaker now: ${Math.round(wpm[Math.floor(t)] || 0)} words/min${{h: ', Hindi', e: ', English'}[lang[Math.floor(t)]] || ''}${level[Math.floor(t)] ? ', ' + level[Math.floor(t)].replace('timepass', 'time-pass').replace('exam', 'exam tip') : ''}`;
   if (Date.now() - lastSave > 5000 && t > 5){ store.set('pos-' + videoId, t); lastSave = Date.now() }
+  const key = wpm.length ? ruleKey(Math.floor(t)) : '';
+  for (const row of $('rules').children) row.classList.toggle('now', row.dataset.key === key);
+  const rows = [...$('topics').children], at = rows.findLastIndex(x => +x.dataset.t <= t);
+  rows.forEach((x, i) => x.classList.toggle('now', i === at));
   drawMap();
 }
 function hold(on){
@@ -197,14 +255,34 @@ async function load(){
   } else if (saved){ $('paste').value = saved; usePasted() }
   else { $('status').textContent = 'No transcript for this video yet, so auto speed is off. Paste one below. Hold and manual speed already work.'; $('box').open = true }
 }
+// Every topic's level can be changed; your choice is remembered for this video.
 function showTopics(topics){
-  for (const [t, name, lv] of topics){
-    const b = document.createElement('button');
-    b.className = lv;
-    b.textContent = `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}  ${name}` + (lv === 'normal' ? '' : ` (${lv.replace('timepass', 'time-pass')})`);
-    b.onclick = () => player.seekTo(t, true);
-    $('topics').append(b);
-  }
+  let mine = {};
+  try { mine = JSON.parse(store.get('levels-' + videoId) || '{}') } catch {}
+  const original = level.slice();
+  const apply = (i, v) => {
+    const from = topics[i][0], to = topics[i + 1] ? topics[i + 1][0] : level.length;
+    for (let s = from; s < to; s++) level[s] = v || original[s];
+  };
+  $('topics').replaceChildren(...topics.map(([t, name, lv], i) => {
+    const row = document.createElement('div'), go = document.createElement('button'), pick = document.createElement('select');
+    row.dataset.t = t;
+    go.textContent = `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}  ${name}`;
+    go.onclick = () => player.seekTo(t, true);
+    pick.id = 'level-' + t; pick.setAttribute('aria-label', 'Level of ' + name);
+    pick.add(new Option(`Auto (${lv})`, ''));
+    for (const [v, n] of [['hard', 'Hard'], ['normal', 'Normal'], ['easy', 'Easy'], ['timepass', 'Time-pass']]) pick.add(new Option(n, v));
+    pick.value = mine[t] || '';
+    const show = () => { row.className = pick.value || lv };
+    pick.onchange = () => {
+      if (pick.value) mine[t] = pick.value; else delete mine[t];
+      store.set('levels-' + videoId, JSON.stringify(mine));
+      apply(i, pick.value); lastSwitch = 0; show();
+    };
+    if (mine[t]) apply(i, mine[t]);
+    show(); row.append(go, pick);
+    return row;
+  }));
 }
 function usePasted(){
   const lines = [];
@@ -235,18 +313,23 @@ async function full(){
   try { await screen.orientation.lock('landscape') } catch {}   // phones only; laptops refuse
 }
 $('form').onsubmit = e => { e.preventDefault(); if (ready) load() };
-$('play').onclick = toggle; $('back').onclick = () => jump(-10); $('fwd').onclick = () => jump(10);
+$('play').onclick = toggle; $('back').onclick = () => jump(-$('step').value); $('fwd').onclick = () => jump(+$('step').value);
 $('full').onclick = full; $('use').onclick = usePasted;
 $('hold').onpointerdown = e => { $('hold').setPointerCapture(e.pointerId); hold(true) };
 $('hold').onpointerup = $('hold').onpointercancel = () => hold(false);
 $('hold').oncontextmenu = e => e.preventDefault();
 $('map').onclick = e => ready && player.seekTo(e.offsetX / $('map').clientWidth * (player.getDuration() || wpm.length), true);
-for (const id of ['target', 'manual', 'boost', 'auto', 'hmin', 'emax', 'hard']){
+for (const id of ['target', 'manual', 'boost', 'auto', 'step']){
   const el = $(id), key = el.type === 'checkbox' ? 'checked' : 'value', old = store.get(id);
   if (old !== null) el[key] = key === 'checked' ? old === 'true' : old;
   el.addEventListener('input', () => { store.set(id, el[key]); lastSwitch = 0; $('tv').textContent = $('target').value + ' words/min' });
 }
 $('tv').textContent = $('target').value + ' words/min';
+
+const stepText = () => { $('back').textContent = `−${$('step').value} s`; $('fwd').textContent = `+${$('step').value} s` };
+$('step').addEventListener('input', stepText); stepText();
+document.querySelectorAll('[data-preset]').forEach(b => b.onclick = () => { rules = structuredClone(PRESETS[b.dataset.preset]); saveRules() });
+drawRules();
 
 let spaceTimer = null;
 const typing = e => e.target.matches('input[type=text],textarea,select');
@@ -255,8 +338,8 @@ addEventListener('keydown', e => {
   if (e.code === 'Space'){
     e.preventDefault();
     if (!e.repeat) spaceTimer = setTimeout(() => { spaceTimer = null; hold(true) }, 250);
-  } else if (e.target.type !== 'range' && e.code === 'ArrowLeft') jump(-10);
-  else if (e.target.type !== 'range' && e.code === 'ArrowRight') jump(10);
+  } else if (e.target.type !== 'range' && e.code === 'ArrowLeft') jump(-$('step').value);
+  else if (e.target.type !== 'range' && e.code === 'ArrowRight') jump(+$('step').value);
   else if (e.code === 'KeyA') $('auto').click();
   else if (e.code === 'KeyF') full();
 });
